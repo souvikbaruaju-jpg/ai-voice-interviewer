@@ -3,7 +3,9 @@ import datetime
 import json
 import os
 import re
+import smtplib
 import urllib.request
+from email.message import EmailMessage
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PORT = int(os.environ.get("PORT", 8000))
@@ -143,6 +145,54 @@ def rewrite_csv(candidates):
                 c.get("cand_rating", ""), "Yes" if c.get("calibrated") else "Pending",
                 c.get("summary", ""), c.get("transcript_file", "")
             ])
+
+
+def push_permanent_backup(rec, transcript_text):
+    # Option A: Push JSON to Webhook (Google Sheets Apps Script or Power Automate HTTP trigger)
+    webhook = os.environ.get("WEBHOOK_URL", "").strip()
+    if webhook:
+        try:
+            payload = dict(rec)
+            payload["transcript_text"] = transcript_text
+            req = urllib.request.Request(
+                webhook,
+                data=json.dumps(payload).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+            )
+            urllib.request.urlopen(req, timeout=15)
+            print(f"Webhook backup OK for {rec.get('name')}", flush=True)
+        except Exception as e:
+            print(f"Webhook backup error: {e}", flush=True)
+
+    # Option B: Auto-email full scorecard + transcript straight to your inbox (Rs 0 via Gmail App Password)
+    g_user = os.environ.get("NOTIFY_GMAIL", "").strip()
+    g_pass = os.environ.get("NOTIFY_GMAIL_APP_PASS", "").strip().replace(" ", "")
+    to_addr = os.environ.get("NOTIFY_TO_EMAIL", "Souvik.barua@efsme.com").strip()
+    if g_user and g_pass and to_addr:
+        try:
+            msg = EmailMessage()
+            msg["Subject"] = f"[AI Voice Screen] {rec.get('name')} — {rec.get('voice_score')}/100 ({rec.get('verdict')})"
+            msg["From"] = g_user
+            msg["To"] = to_addr
+            msg.set_content(
+                f"Candidate: {rec.get('name')}\n"
+                f"Contact: {rec.get('contact')}\n"
+                f"Language: {rec.get('language')}\n"
+                f"Voice Score: {rec.get('voice_score')}/100 ({rec.get('verdict')})\n"
+                f"Total Exp: {rec.get('total_exp')}\n"
+                f"Current CTC: {rec.get('current_ctc_lpa')} | Expected CTC: {rec.get('expected_ctc_lpa')}\n"
+                f"Notice Period: {rec.get('notice_period')}\n"
+                f"Location Fit: {rec.get('location_fit')}\n"
+                f"Comm Rating: {rec.get('comm_rating')}/5\n\n"
+                f"AI SUMMARY:\n{rec.get('summary')}\n\n"
+                f"FULL TRANSCRIPT:\n{transcript_text}\n"
+            )
+            with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=20) as smtp:
+                smtp.login(g_user, g_pass)
+                smtp.send_message(msg)
+            print(f"Email backup SENT to {to_addr} for {rec.get('name')}", flush=True)
+        except Exception as e:
+            print(f"Email backup error: {e}", flush=True)
 
 CANDIDATE_HTML = r"""﻿<!DOCTYPE html>
 <html lang="en-IN">
