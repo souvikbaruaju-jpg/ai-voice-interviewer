@@ -148,51 +148,55 @@ def rewrite_csv(candidates):
 
 
 def push_permanent_backup(rec, transcript_text):
-    # Option A: Push JSON to Webhook (Google Sheets Apps Script or Power Automate HTTP trigger)
+    summary_block = (
+        f"Candidate: {rec.get('name')} ({rec.get('contact')})\n"
+        f"Language: {rec.get('language')}\n"
+        f"Voice Score: {rec.get('voice_score')}/100 ({rec.get('verdict')})\n"
+        f"Total Exp: {rec.get('total_exp')}\n"
+        f"CTC (LPA): {rec.get('current_ctc_lpa')} -> {rec.get('expected_ctc_lpa')}\n"
+        f"Notice Period: {rec.get('notice_period')} | Location: {rec.get('location_fit')}\n"
+        f"Comm Rating: {rec.get('comm_rating')}/5\n\n"
+        f"AI SUMMARY:\n{rec.get('summary')}\n\n"
+        f"FULL TRANSCRIPT:\n{transcript_text}"
+    )
+
+    # Option 1: EFS Microsoft Teams Workflow Webhook (recommended — zero passwords, never blocked by SMTP AUTH)
     webhook = os.environ.get("WEBHOOK_URL", "").strip()
     if webhook:
         try:
             payload = dict(rec)
             payload["transcript_text"] = transcript_text
+            payload["text"] = f"**[AI Voice Screen] {rec.get('name')} — {rec.get('voice_score')}/100 ({rec.get('verdict')})**\n\n{summary_block}"
             req = urllib.request.Request(
                 webhook,
                 data=json.dumps(payload).encode("utf-8"),
                 headers={"Content-Type": "application/json"},
             )
             urllib.request.urlopen(req, timeout=15)
-            print(f"Webhook backup OK for {rec.get('name')}", flush=True)
+            print(f"Teams/Webhook backup OK for {rec.get('name')}", flush=True)
         except Exception as e:
             print(f"Webhook backup error: {e}", flush=True)
 
-    # Option B: Auto-email full scorecard + transcript straight to your inbox (Rs 0 via Gmail App Password)
-    g_user = os.environ.get("NOTIFY_GMAIL", "").strip()
-    g_pass = os.environ.get("NOTIFY_GMAIL_APP_PASS", "").strip().replace(" ", "")
-    to_addr = os.environ.get("NOTIFY_TO_EMAIL", "Souvik.barua@efsme.com").strip()
-    if g_user and g_pass and to_addr:
+    # Option 2: Direct EFS Office 365 Outlook SMTP (smtp.office365.com:587)
+    efs_user = os.environ.get("EFS_EMAIL", "").strip()
+    efs_pass = os.environ.get("EFS_EMAIL_PASS", "").strip()
+    to_addr = os.environ.get("NOTIFY_TO_EMAIL", efs_user or "Souvik.barua@efsme.com").strip()
+    if efs_user and efs_pass and to_addr:
         try:
             msg = EmailMessage()
             msg["Subject"] = f"[AI Voice Screen] {rec.get('name')} — {rec.get('voice_score')}/100 ({rec.get('verdict')})"
-            msg["From"] = g_user
+            msg["From"] = efs_user
             msg["To"] = to_addr
-            msg.set_content(
-                f"Candidate: {rec.get('name')}\n"
-                f"Contact: {rec.get('contact')}\n"
-                f"Language: {rec.get('language')}\n"
-                f"Voice Score: {rec.get('voice_score')}/100 ({rec.get('verdict')})\n"
-                f"Total Exp: {rec.get('total_exp')}\n"
-                f"Current CTC: {rec.get('current_ctc_lpa')} | Expected CTC: {rec.get('expected_ctc_lpa')}\n"
-                f"Notice Period: {rec.get('notice_period')}\n"
-                f"Location Fit: {rec.get('location_fit')}\n"
-                f"Comm Rating: {rec.get('comm_rating')}/5\n\n"
-                f"AI SUMMARY:\n{rec.get('summary')}\n\n"
-                f"FULL TRANSCRIPT:\n{transcript_text}\n"
-            )
-            with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=20) as smtp:
-                smtp.login(g_user, g_pass)
+            msg.set_content(summary_block)
+            with smtplib.SMTP("smtp.office365.com", 587, timeout=20) as smtp:
+                smtp.ehlo()
+                smtp.starttls()
+                smtp.ehlo()
+                smtp.login(efs_user, efs_pass)
                 smtp.send_message(msg)
-            print(f"Email backup SENT to {to_addr} for {rec.get('name')}", flush=True)
+            print(f"EFS Outlook email SENT to {to_addr} for {rec.get('name')}", flush=True)
         except Exception as e:
-            print(f"Email backup error: {e}", flush=True)
+            print(f"EFS Outlook SMTP error (IT may block SMTP AUTH — use WEBHOOK_URL instead): {e}", flush=True)
 
 CANDIDATE_HTML = r"""﻿<!DOCTYPE html>
 <html lang="en-IN">
